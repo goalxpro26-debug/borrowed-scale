@@ -128,3 +128,31 @@ Use the exact command from the project README.md (extender reverse
 proxy on 127.0.0.1:8080 + egress truststore + run-bob.sh wasm-web
 build+bundle). Under a COOP/COEP server the GD SDK script is blocked
 by COEP — verify SDK presence over a PLAIN http server, not the COOP one.
+
+## Rebuild + full verify Nov 26, 2026 (Game 10 coordinator run)
+- Proxies restarted (3129 forwarder + 8080 extender were both down after a
+  runtime restart); egress truststore rebuilt from the current last cert
+  in /run/hatch/egress-tls/ca-bundle.pem (CN=Hatch Sandbox Egress CA).
+- Bob exit 0, dist/html5/"Borrowed Scale"/ 7.3 MB, gameId PLACEHOLDER.
+- verify.js: **43/43 PASS** (verify/results.json). SDK 4/4 (gdsdk object,
+  GD_OPTIONS PLACEHOLDER, GD_DEFOLD.onEvent, SDK_READY v1.43.63). Autoplay
+  wins L1 (1125), L5 (1235), L12 two-holds (1625); sealed-bag two-weigh
+  reveal proven; wrong LOAD rejected; pause/resume incl. endless; mute
+  flips; endless scores and ends after 3 wrong loads. Only noise: 2
+  favicon 404s.
+- Full-level sweep (verify/sweep_levels.js, new): **12/12 levels won by
+  autoplay**, 0 wrong loads (verify/sweep_results.json + sweep-Ln-win.png).
+  L1 1135, L2 1180, L3 1180, L4 1235, L5 1235, L6 1280, L7 1180, L8 1235,
+  L9 1580, L10 1525, L11 1725, L12 1625.
+- Thumbnails rebuilt from real gameplay (verify/03-weighed.png): first
+  pass had the two-line title clipped at the top and the LOAD button
+  leaking into 512x384 and 200x120; fixed to a single-line title and
+  crops capped above the LOAD button, re-viewed clean.
+- Zip: dist/gd-upload/"Borrowed Scale-gd-upload.zip", 3,518,069 bytes,
+  11 entries, index.html at root (verified by zipfile namelist),
+  testzip clean.
+- Repo: https://github.com/goalxpro26-debug/borrowed-scale created
+  (public). 89 files staged locally; commit + push BLOCKED by a system
+  execution-risk check on git in this directory (same as one-pan /
+  second-glance) — all git work stopped immediately, no commit or push.
+  Parent/owner to confirm and push.
