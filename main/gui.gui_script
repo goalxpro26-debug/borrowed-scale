@@ -1,0 +1,1197 @@
+-- Borrowed Scale: view layer. Owns every screen, the airstrip, the scale,
+-- the bags, the holds, input (mouse + touch + keyboard), animations, and
+-- mission tracking. The controller (game#game) owns save data, level flow,
+-- ads and music. The weigh model lives in main/weigh.lua (pure logic).
+local audio = require("main.audio")
+local levels = require("main.levels")
+local weigh = require("main.weigh")
+
+local W, H = 1136, 640
+local GAME = "game#game"
+
+-- FORWARD DECLARATIONS: every local function referenced in an earlier
+-- closure must be declared here first, or real clicks do nothing.
+local do_bag_action
+local do_weigh_selected
+local do_load_selected
+local do_submit
+local do_autoplay
+local end_level
+local stars_for
+local update_hud
+local rebuild_bags
+local sync_hold_chips
+local update_scale_visual
+
+local BAG_IMGS = { "bag_duffel", "bag_case", "bag_crate" }
+-- Bag home positions: two rows of five (x 480..1080, y 280 / 150).
+local function bag_home(i)
+  local col = (i - 1) % 5
+  local row = math.floor((i - 1) / 5)
+  return 480 + col * 150, 280 - row * 130
+end
+
+local C = {
+  white   = vmath.vector4(1, 1, 1, 1),
+  ink     = vmath.vector4(0.20, 0.14, 0.10, 1),
+  panel   = vmath.vector4(0.99, 0.94, 0.84, 1),
+  btn     = vmath.vector4(0.85, 0.32, 0.22, 1),
+  btn2    = vmath.vector4(0.95, 0.65, 0.20, 1),
+  btn_dim = vmath.vector4(0.55, 0.55, 0.55, 1),
+  dim     = vmath.vector4(0, 0, 0, 0.55),
+  danger  = vmath.vector4(0.9, 0.25, 0.25, 1),
+  gold    = vmath.vector4(1, 0.8, 0.25, 1),
+  green   = vmath.vector4(0.30, 0.75, 0.35, 1),
+  orange  = vmath.vector4(0.95, 0.55, 0.15, 1),
+  teal    = vmath.vector4(0.13, 0.63, 0.59, 1),
+  night   = vmath.vector4(0.10, 0.12, 0.22, 1),
+  clear   = vmath.vector4(1, 1, 1, 0),
+}
+
+-- ------------------------------------------------------------ node helpers --
+
+local function track(self, node, overlay)
+  if overlay then self.onodes[#self.onodes + 1] = node
+  else self.nodes[#self.nodes + 1] = node end
+  return node
+end
+
+local function new_box(self, overlay, parent, x, y, w, h, color)
+  local n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
+  gui.set_pivot(n, gui.PIVOT_CENTER)
+  gui.set_color(n, color or C.white)
+  if parent then gui.set_parent(n, parent) else track(self, n, overlay) end
+  return n
+end
+
+local function new_img(self, overlay, parent, image, x, y, w, h)
+  local n = new_box(self, overlay, parent, x, y, w, h, C.white)
+  gui.set_texture(n, "atlas")
+  gui.play_flipbook(n, hash(image))
+  return n
+end
+
+local function new_text(self, overlay, parent, str, x, y, scale, color, wrap_w)
+  local n = gui.new_text_node(vmath.vector3(x, y, 0), str or "")
+  gui.set_font(n, "default")
+  gui.set_pivot(n, gui.PIVOT_CENTER)
+  gui.set_scale(n, vmath.vector3(scale or 1, scale or 1, 1))
+  gui.set_color(n, color or C.white)
+  if wrap_w then
+    gui.set_line_break(n, true)
+    gui.set_size(n, vmath.vector3(wrap_w, 4000, 0))
+  end
+  if parent then gui.set_parent(n, parent) else track(self, n, overlay) end
+  return n
+end
+
+local function pick(self, node, cb, overlay)
+  self.pick[#self.pick + 1] = { node = node, cb = cb, overlay = overlay }
+end
+
+local function button(self, overlay, parent, label, x, y, w, h, scale, cb, color)
+  local b = new_box(self, overlay, parent, x, y, w, h, color or C.btn)
+  local t = new_text(self, overlay, b, label, 0, 0, scale or 1.1, C.white)
+  pick(self, b, function()
+    audio.play("sfx_click")
+    gui.animate(b, gui.PROP_SCALE, vmath.vector3(0.92, 0.92, 1),
+      gui.EASING_OUT, 0.06, 0, function()
+        gui.animate(b, gui.PROP_SCALE, vmath.vector3(1, 1, 1),
+          gui.EASING_OUTBACK, 0.12)
+      end)
+    cb()
+  end, overlay)
+  return b, t
+end
+
+local function obox(self, parent, x, y, w, h, color)
+  return new_box(self, true, parent, x, y, w, h, color)
+end
+
+local function otext(self, parent, str, x, y, scale, color, wrap_w)
+  return new_text(self, true, parent, str, x, y, scale, color, wrap_w)
+end
+
+local function oimg(self, parent, image, x, y, w, h)
+  return new_img(self, true, parent, image, x, y, w, h)
+end
+
+local function clear_all(self)
+  for _, n in ipairs(self.nodes) do pcall(gui.delete_node, n) end
+  for _, n in ipairs(self.onodes) do pcall(gui.delete_node, n) end
+  self.nodes, self.onodes, self.pick = {}, {}, {}
+  self.overlay_up = false
+  self.particles = {}
+  self.popups = {}
+  self.bag_nodes = {}
+  self.hold_chips = {}
+  self.scale_beam = nil
+  self.scale_readout = nil
+  self.gen = (self.gen or 0) + 1
+end
+
+local function clear_overlay(self)
+  for _, n in ipairs(self.onodes) do pcall(gui.delete_node, n) end
+  self.onodes = {}
+  local keep = {}
+  for _, p in ipairs(self.pick) do
+    if not p.overlay then keep[#keep + 1] = p end
+  end
+  self.pick = keep
+  self.gen = (self.gen or 0) + 1
+  self.overlay_up = false
+end
+
+local function bg(self)
+  new_img(self, false, nil, "background", W / 2, H / 2, W, H)
+end
+
+local function panel(self, w, h)
+  obox(self, nil, 0, 0, W, H, C.dim)
+  local p = obox(self, nil, W / 2, H / 2, w, h, C.panel)
+  gui.set_scale(p, vmath.vector3(0.9, 0.9, 1))
+  gui.animate(p, gui.PROP_SCALE, vmath.vector3(1, 1, 1),
+    gui.EASING_OUTBACK, 0.25)
+  self.overlay_up = true
+  return p
+end
+
+-- ------------------------------------------------------------------ HUD --
+
+local function fmt_time(s)
+  s = math.max(0, math.ceil(s or 0))
+  return string.format("%d:%02d", math.floor(s / 60), s % 60)
+end
+
+local function mission_progress(self)
+  local m = self.model
+  if not m then return "" end
+  local def = m.def
+  if m.endless then
+    return "Targets hit: " .. m.streak .. "   Wrong loads: " ..
+      m.wrong .. " / 3"
+  end
+  local mt = def.mission.type
+  if mt == "weighs" then
+    return def.mission.text .. "  (weighs " .. m.weighs .. ")"
+  elseif mt == "nowrong" then
+    return def.mission.text .. "  (wrong " .. m.wrong .. ")"
+  elseif mt == "time" then
+    return def.mission.text
+  end
+  return def.mission.text
+end
+
+update_hud = function(self)
+  local m = self.model
+  if not m then return end
+  if self.hud_score then
+    gui.set_text(self.hud_score, "Score  " .. m.score)
+  end
+  if self.hud_timer then
+    if m.endless then
+      gui.set_text(self.hud_timer, fmt_time(m.time_left))
+    else
+      gui.set_text(self.hud_timer, fmt_time(m.time_left))
+    end
+    if m.time_left and m.time_left < 15 then
+      gui.set_color(self.hud_timer, C.danger)
+    else
+      gui.set_color(self.hud_timer, C.white)
+    end
+  end
+  if self.hud_mission then
+    gui.set_text(self.hud_mission, mission_progress(self))
+  end
+  if self.hud_weighs then
+    gui.set_text(self.hud_weighs,
+      "Weighs " .. m.weighs .. "   Wrong " .. m.wrong)
+  end
+  -- Target panel + hold totals.
+  if self.target_a_text then
+    if m.def.holds == 2 then
+      gui.set_text(self.target_a_text, "HOLD A  " .. m.target1 .. " kg")
+      gui.set_text(self.target_b_text, "HOLD B  " .. (m.target2 or 0) .. " kg")
+    else
+      gui.set_text(self.target_a_text, m.target1 .. " kg")
+      if self.target_b_text then gui.set_text(self.target_b_text, "") end
+    end
+  end
+  if self.hold_a_total then
+    gui.set_text(self.hold_a_total, "HOLD A: " .. m.total1 .. " kg")
+    if m.total1 == m.target1 then
+      gui.set_color(self.hold_a_total, C.green)
+    else
+      gui.set_color(self.hold_a_total, C.white)
+    end
+  end
+  if self.hold_b_total and m.def.holds == 2 then
+    gui.set_text(self.hold_b_total, "HOLD B: " .. m.total2 .. " kg")
+    if m.total2 == (m.target2 or 0) then
+      gui.set_color(self.hold_b_total, C.green)
+    else
+      gui.set_color(self.hold_b_total, C.white)
+    end
+  end
+  -- Hold fill bars (total / target).
+  if self.hold_a_fill and self.hold_a_bg then
+    local frac = m.target1 > 0 and math.min(1, m.total1 / m.target1) or 0
+    local bw = gui.get_size(self.hold_a_bg).x - 16
+    gui.set_size(self.hold_a_fill, vmath.vector3(math.max(2, bw * frac), 10, 0))
+    local bx = gui.get_position(self.hold_a_bg).x
+    gui.set_position(self.hold_a_fill,
+      vmath.vector3(bx - bw / 2 + math.max(2, bw * frac) / 2,
+        gui.get_position(self.hold_a_bg).y, 0))
+    if m.total1 == m.target1 then gui.set_color(self.hold_a_fill, C.green)
+    elseif m.total1 > m.target1 then gui.set_color(self.hold_a_fill, C.danger)
+    else gui.set_color(self.hold_a_fill, C.gold) end
+  end
+  if self.hold_b_fill and self.hold_b_bg and m.def.holds == 2 then
+    local frac = (m.target2 or 0) > 0 and
+      math.min(1, m.total2 / (m.target2 or 1)) or 0
+    local bw = gui.get_size(self.hold_b_bg).x - 16
+    gui.set_size(self.hold_b_fill, vmath.vector3(math.max(2, bw * frac), 10, 0))
+    local bx = gui.get_position(self.hold_b_bg).x
+    gui.set_position(self.hold_b_fill,
+      vmath.vector3(bx - bw / 2 + math.max(2, bw * frac) / 2,
+        gui.get_position(self.hold_b_bg).y, 0))
+    if m.total2 == (m.target2 or 0) then gui.set_color(self.hold_b_fill, C.green)
+    elseif m.total2 > (m.target2 or 0) then gui.set_color(self.hold_b_fill, C.danger)
+    else gui.set_color(self.hold_b_fill, C.gold) end
+  end
+  -- Active-hold outline.
+  if self.hold_a_panel and m.def.holds == 2 then
+    gui.set_color(self.hold_a_panel,
+      m.active_hold == 1 and C.gold or vmath.vector4(0.35, 0.38, 0.48, 1))
+    gui.set_color(self.hold_b_panel,
+      m.active_hold == 2 and C.gold or vmath.vector4(0.35, 0.38, 0.48, 1))
+  end
+  -- Deadline clock pulse under 15 seconds.
+  if self.hud_timer and m.time_left and m.time_left < 15 and not self.clock_pulsing then
+    self.clock_pulsing = true
+    gui.animate(self.hud_timer, gui.PROP_SCALE, vmath.vector3(1.25, 1.25, 1),
+      gui.EASING_INOUTSINE, 0.35, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
+  elseif self.clock_pulsing and (not m.time_left or m.time_left >= 15) then
+    self.clock_pulsing = false
+    gui.cancel_animation(self.hud_timer, gui.PROP_SCALE)
+    gui.set_scale(self.hud_timer, vmath.vector3(1.3, 1.3, 1))
+  end
+end
+
+local function popup(self, x, y, str, color)
+  local n = new_text(self, false, nil, str, x, y, 1.1, color or C.gold)
+  gui.set_scale(n, vmath.vector3(0.6, 0.6, 1))
+  gui.animate(n, gui.PROP_SCALE, vmath.vector3(1.15, 1.15, 1),
+    gui.EASING_OUTBACK, 0.18)
+  self.popups[#self.popups + 1] = { node = n, life = 0.9 }
+end
+
+local function burst(self, x, y, color, n)
+  for i = 1, n or 6 do
+    local a = math.random() * math.pi * 2
+    local sp = 120 + math.random() * 260
+    local node = new_img(self, false, nil, "particle", x, y, 18, 18)
+    gui.set_color(node, color or C.white)
+    self.particles[#self.particles + 1] = {
+      node = node, vx = math.cos(a) * sp, vy = math.sin(a) * sp, life = 0.55,
+    }
+  end
+end
+
+local function confetti(self)
+  local cols = { C.gold, C.btn, C.green, C.btn2, C.white }
+  for i = 1, 46 do
+    local node = new_img(self, false, nil, "particle",
+      math.random(40, W - 40), H + 20, 20, 20)
+    gui.set_color(node, cols[math.random(#cols)])
+    self.particles[#self.particles + 1] = {
+      node = node, vx = (math.random() - 0.5) * 120,
+      vy = -(140 + math.random() * 160), life = 1.6, confetti = true,
+    }
+  end
+end
+
+local function bag_label(b)
+  if b.loaded ~= 0 then return "" end
+  if b.sealed and b.weighed == 1 then return b.weight .. " kg?" end
+  if b.weighed >= 1 and (not b.sealed or b.weighed >= 2) then
+    return b.weight .. " kg"
+  end
+  if b.sealed then return "SEALED ?" end
+  return "?"
+end
+
+-- ---------------------------------------------------------------- screens --
+
+local function show_title(self, data)
+  self.screen = "title"
+  self.phase = "title"
+  self.paused = false
+  self.user_paused = false
+  clear_all(self)
+  bg(self)
+  new_img(self, false, nil, "plane", 568, 430, 420, 170)
+  new_text(self, false, nil, "Borrowed", 568, 545, 2.6, C.white)
+  new_text(self, false, nil, "SCALE", 568, 488, 2.2, C.gold)
+  new_text(self, false, nil, "Weigh every bag. Hit the target. Beat the dawn.",
+    568, 448, 0.95, C.white)
+  local play = button(self, false, nil, "PLAY", 568, 330, 320, 80, 1.6,
+    function() msg.post(GAME, "ui_play", {}) end, C.btn)
+  gui.animate(play, gui.PROP_SCALE, vmath.vector3(1.06, 1.06, 1),
+    gui.EASING_INOUTSINE, 0.7, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
+  button(self, false, nil, "LEVELS", 400, 228, 260, 64, 1.2,
+    function() msg.post(GAME, "ui_levels", {}) end, C.btn2)
+  button(self, false, nil, "ENDLESS", 736, 228, 260, 64, 1.2,
+    function() msg.post(GAME, "ui_endless", {}) end, C.btn2)
+  button(self, false, nil, "HOW TO PLAY", 568, 148, 320, 64, 1.2,
+    function() msg.post(GAME, "ui_howto", {}) end)
+  if data.endless_best and data.endless_best > 0 then
+    new_text(self, false, nil, "Endless best: " .. data.endless_best,
+      568, 92, 1.0, C.white)
+  end
+  new_text(self, false, nil, "An original game by ORQA",
+    568, 52, 0.8, C.white)
+  self.mute_btn, self.mute_label = button(self, false, nil,
+    (self.muted and "SOUND OFF" or "SOUND ON"), 1030, 600, 150, 48, 0.85,
+    function() msg.post(GAME, "ui_mute", {}) end)
+end
+
+local function show_levels(self, data)
+  self.screen = "levels"
+  self.phase = "levels"
+  clear_all(self)
+  bg(self)
+  new_text(self, false, nil, "Pick a Night", 568, 590, 2.0, C.white)
+  local unlocked = data.unlocked or 1
+  for i = 1, #levels.LEVELS do
+    local col = (i - 1) % 4
+    local row = math.floor((i - 1) / 4)
+    local x = 218 + col * 240
+    local y = 460 - row * 150
+    local locked = i > unlocked
+    local b = new_box(self, false, nil, x, y, 190, 120,
+      locked and C.btn_dim or C.btn)
+    new_text(self, false, b, tostring(i), 0, 34, 1.6, C.white)
+    new_text(self, false, b, levels.NAMES[i], 0, -2, 0.75, C.white)
+    if locked then
+      new_img(self, false, b, "lock", 0, -40, 30, 40)
+    else
+      local stars = (data.stars and data.stars[i]) or 0
+      for s = 1, 3 do
+        local st = new_img(self, false, b, "star",
+          (s - 2) * 34, -40, 28, 28)
+        if s > stars then
+          gui.set_color(st, vmath.vector4(0.6, 0.6, 0.6, 0.7))
+        end
+      end
+      pick(self, b, function()
+        audio.play("sfx_click")
+        msg.post(GAME, "ui_pick_level", { level = i })
+      end)
+    end
+  end
+  button(self, false, nil, "BACK", 568, 70, 220, 64, 1.2,
+    function() msg.post(GAME, "ui_quit", {}) end)
+end
+
+-- ------------------------------------------------------------ play screen --
+
+rebuild_bags = function(self)
+  local m = self.model
+  if not m then return end
+  -- Delete old bag nodes + hold chips.
+  for _, rec in ipairs(self.bag_nodes) do
+    if rec.node then pcall(gui.delete_node, rec.node) end
+    if rec.frame then pcall(gui.delete_node, rec.frame) end
+  end
+  for _, chip in ipairs(self.hold_chips) do
+    if chip.node then pcall(gui.delete_node, chip.node) end
+  end
+  self.bag_nodes = {}
+  self.hold_chips = {}
+  -- Bag row nodes.
+  for i, b in ipairs(m.bags) do
+    local hx, hy = bag_home(i)
+    local frame = new_box(self, false, nil, hx, hy, 126, 106,
+      vmath.vector4(1, 0.8, 0.25, 0))
+    local node = new_img(self, false, nil, BAG_IMGS[(i - 1) % 3 + 1],
+      hx, hy, 110, 90)
+    local label = new_text(self, false, node, bag_label(b), 0, -58, 0.95,
+      C.white)
+    self.bag_nodes[i] = { node = node, label = label, frame = frame,
+      home_x = hx, home_y = hy }
+    pick(self, node, function() do_bag_action(self, i) end)
+  end
+  sync_hold_chips(self)
+end
+
+sync_hold_chips = function(self)
+  local m = self.model
+  if not m then return end
+  for _, chip in ipairs(self.hold_chips) do
+    if chip.node then pcall(gui.delete_node, chip.node) end
+  end
+  self.hold_chips = {}
+  -- Stack loaded-bag chips inside their hold panel.
+  local counts = { 0, 0 }
+  for i, b in ipairs(m.bags) do
+    if b.loaded ~= 0 then
+      local h = b.loaded
+      counts[h] = counts[h] + 1
+      local panel = h == 1 and self.hold_a_panel or self.hold_b_panel
+      if panel then
+        local pos = gui.get_position(panel)
+        local chip = new_text(self, false, nil, "Bag " .. i .. " - " ..
+          b.weight .. " kg", pos.x, pos.y + 26 - counts[h] * 20,
+          0.8, C.white)
+        self.hold_chips[#self.hold_chips + 1] = { node = chip, bag = i }
+      end
+    end
+  end
+end
+
+local function show_play(self, data)
+  self.screen = "play"
+  self.level = data.level or 1
+  self.endless = data.endless or false
+  self.def = data.def
+  self.model = weigh.new(data.def, data.endless)
+  self.over = false
+  self.end_pending = nil
+  self.end_timer = 0
+  self.ai_timer = 0.5
+  self.paused = false
+  self.user_paused = false -- a fresh game clears any stale pause state
+  self.shake_t = 0
+  self.banner_active = false
+  self.banner_timer = nil
+  self.banner_node = nil
+  self.clock_pulsing = false
+  self.selected = 0
+  clear_all(self)
+  bg(self)
+  -- Dark HUD strip across the top (y 540..640): the night sky and the
+  -- runway lights behind it are too busy for plain text. All HUD text
+  -- lives on this strip now.
+  new_box(self, false, nil, 568, 590, W, 100, vmath.vector4(0, 0, 0, 0.55))
+  -- HUD rows: 622 / 592.
+  self.hud_score = new_text(self, false, nil, "Score  0", 110, 622, 1.0, C.white)
+  new_img(self, false, nil, "clock", 470, 622, 44, 44)
+  self.hud_timer = new_text(self, false, nil,
+    fmt_time(self.model.time_left), 568, 622, 1.3, C.white)
+  self.hud_weighs = new_text(self, false, nil, "Weighs 0   Wrong 0",
+    880, 622, 0.9, C.white)
+  self.hud_mission = new_text(self, false, nil, "", 568, 592, 0.85, C.white)
+  button(self, false, nil, "MENU", 1080, 612, 90, 40, 0.8,
+    function() msg.post(GAME, "ui_quit", {}) end, C.btn2)
+  button(self, false, nil, "II", 980, 612, 56, 40, 0.9,
+    function() msg.post(GAME, "ui_pause", {}) end, C.btn2)
+  -- Target panel (left, below the HUD strip). Two-hold levels get
+  -- smaller text: the wide "HOLD A 58 kg" line at 1.8 scale ran under
+  -- the mission banner (run 2 screenshot).
+  new_text(self, false, nil, "TARGET", 180, 525, 0.9, C.gold)
+  if self.def.holds == 2 then
+    self.target_a_text = new_text(self, false, nil, "", 180, 505, 1.15, C.white)
+    self.target_b_text = new_text(self, false, nil, "", 180, 468, 1.15, C.white)
+  else
+    self.target_a_text = new_text(self, false, nil, "", 180, 488, 1.8, C.white)
+    self.target_b_text = new_text(self, false, nil, "", 180, 452, 1.2, C.white)
+  end
+  -- The borrowed scale: base + tilting beam + weight readout.
+  new_img(self, false, nil, "scale_base", 180, 300, 240, 240)
+  self.scale_beam = new_img(self, false, nil, "scale_beam", 180, 250, 220, 26)
+  self.scale_readout = new_text(self, false, nil, "--- kg", 180, 150, 1.2, C.gold)
+  -- Hint text under the scale.
+  new_text(self, false, nil,
+    "Tap a bag to weigh it (3s).\nTap a weighed bag to load it.\nTap a loaded bag to unload it.",
+    180, 96, 0.75, C.white, 300)
+  -- Hold panels (right, below the HUD strip). Two-hold levels get two
+  -- smaller panels; single-hold levels get one tall panel.
+  if self.def.holds == 2 then
+    self.hold_a_panel = new_box(self, false, nil, 900, 490, 260, 80,
+      vmath.vector4(0.35, 0.38, 0.48, 1))
+    self.hold_b_panel = new_box(self, false, nil, 900, 395, 260, 80,
+      vmath.vector4(0.35, 0.38, 0.48, 1))
+    self.hold_a_total = new_text(self, false, self.hold_a_panel,
+      "HOLD A: 0 kg", 0, 26, 0.9, C.white)
+    self.hold_b_total = new_text(self, false, self.hold_b_panel,
+      "HOLD B: 0 kg", 0, 26, 0.9, C.white)
+    self.hold_a_bg = new_box(self, false, self.hold_a_panel, 0, -26, 220, 10,
+      vmath.vector4(0, 0, 0, 0.4))
+    self.hold_a_fill = new_box(self, false, self.hold_a_panel, -109, -26, 2, 10, C.gold)
+    self.hold_b_bg = new_box(self, false, self.hold_b_panel, 0, -26, 220, 10,
+      vmath.vector4(0, 0, 0, 0.4))
+    self.hold_b_fill = new_box(self, false, self.hold_b_panel, -109, -26, 2, 10, C.gold)
+    pick(self, self.hold_a_panel, function()
+      weigh.set_active_hold(self.model, 1)
+      audio.play("sfx_click")
+      update_hud(self)
+    end)
+    pick(self, self.hold_b_panel, function()
+      weigh.set_active_hold(self.model, 2)
+      audio.play("sfx_click")
+      update_hud(self)
+    end)
+  else
+    self.hold_a_panel = new_box(self, false, nil, 900, 440, 260, 170,
+      vmath.vector4(0.35, 0.38, 0.48, 1))
+    self.hold_b_panel = nil
+    self.hold_a_total = new_text(self, false, self.hold_a_panel,
+      "HOLD: 0 kg", 0, 62, 1.0, C.white)
+    self.hold_b_total = nil
+    self.hold_a_bg = new_box(self, false, self.hold_a_panel, 0, 38, 220, 10,
+      vmath.vector4(0, 0, 0, 0.4))
+    self.hold_a_fill = new_box(self, false, self.hold_a_panel, -109, 38, 2, 10, C.gold)
+    self.hold_b_fill = nil
+    self.hold_b_bg = nil
+  end
+  -- LOAD button (big, bottom right) + bag rows.
+  button(self, false, nil, "LOAD", 950, 55, 240, 70, 1.5,
+    function() do_submit(self) end, C.green)
+  rebuild_bags(self)
+  update_hud(self)
+  -- Mission banner: centre, below the HUD strip. Deleted DIRECTLY on
+  -- timer expiry (even while paused): the old clear_overlay path was
+  -- gated on not-paused, so a pre-roll ad left the banner covering the
+  -- play area for the whole level.
+  local bb = obox(self, nil, 500, 480, 460, 44, C.panel)
+  gui.set_scale(bb, vmath.vector3(0.9, 0.9, 1))
+  gui.animate(bb, gui.PROP_SCALE, vmath.vector3(1, 1, 1),
+    gui.EASING_OUTBACK, 0.25)
+  otext(self, bb, "MISSION: " .. self.def.mission.text, 0, 0, 0.95, C.ink, 440)
+  self.banner_node = bb
+  self.banner_timer = 2.5
+  self.banner_active = true
+  audio.play("sfx_mission")
+end
+
+-- --------------------------------------------------------------- overlays --
+
+local function show_pause(self)
+  self.paused = true
+  clear_overlay(self)
+  local p = panel(self, 460, 460)
+  otext(self, p, "PAUSED", 0, 170, 2.0, C.ink)
+  button(self, true, p, "RESUME", 0, 80, 320, 72, 1.2,
+    function() msg.post(GAME, "ui_resume", {}) end)
+  button(self, true, p, "RESTART", 0, -10, 320, 72, 1.2,
+    function() msg.post(GAME, "ui_retry", {}) end, C.btn2)
+  button(self, true, p, "SOUND: " .. (self.muted and "OFF" or "ON"),
+    0, -100, 320, 72, 1.2,
+    function() msg.post(GAME, "ui_mute", {}) end, C.btn2)
+  button(self, true, p, "QUIT TO TITLE", 0, -180, 320, 64, 1.1,
+    function() msg.post(GAME, "ui_quit", {}) end)
+end
+
+local function show_win(self, data)
+  self.screen = "win"
+  self.phase = "win"
+  clear_overlay(self)
+  confetti(self)
+  audio.play("sfx_mission")
+  local p = panel(self, 520, 600)
+  otext(self, p, "TARGET HIT!", 0, 220, 1.7, C.btn)
+  otext(self, p, (self.def and self.def.name or "") .. " - the plane leaves on time!",
+    0, 172, 1.1, C.ink)
+  for s = 1, 3 do
+    local st = oimg(self, p, "star", (s - 2) * 90, 92, 72, 72)
+    gui.set_scale(st, vmath.vector3(0.2, 0.2, 1))
+    if s <= (data.stars or 1) then
+      gui.animate(st, gui.PROP_SCALE, vmath.vector3(1, 1, 1),
+        gui.EASING_OUTBACK, 0.35, 0.15 + s * 0.18)
+    else
+      gui.set_color(st, vmath.vector4(0.6, 0.6, 0.6, 0.7))
+      gui.animate(st, gui.PROP_SCALE, vmath.vector3(1, 1, 1),
+        gui.EASING_OUTBACK, 0.35, 0.15 + s * 0.18)
+    end
+  end
+  otext(self, p, "Score  " .. (data.score or 0), 0, 8, 1.3, C.ink)
+  otext(self, p, "Weighs " .. (data.weighs or 0) .. "   Wrong loads " ..
+    (data.wrong or 0), 0, -38, 1.0, C.ink)
+  local y = -82
+  if data.has_next then
+    button(self, true, p, "NEXT LEVEL", 0, y, 340, 76, 1.3,
+      function() msg.post(GAME, "ui_next", {}) end)
+    y = y - 85
+  end
+  button(self, true, p, "REPLAY", 0, y, 340, 72, 1.2,
+    function() msg.post(GAME, "ui_retry", {}) end, C.btn2)
+  button(self, true, p, "LEVELS", 0, y - 85, 340, 72, 1.2,
+    function() msg.post(GAME, "ui_levels", {}) end, C.btn2)
+end
+
+local function show_lose(self, data)
+  self.screen = "lose"
+  self.phase = "lose"
+  clear_overlay(self)
+  local p = panel(self, 520, 460)
+  if data.endless then
+    otext(self, p, "SHIFT OVER", 0, 170, 1.7, C.danger)
+    otext(self, p, data.reason or "Three wrong loads!", 0, 115, 1.1, C.ink, 460)
+    otext(self, p, "Targets hit  " .. (data.streak or 0), 0, 55, 1.3, C.ink)
+    otext(self, p, "Score  " .. (data.score or 0), 0, 5, 1.3, C.ink)
+    otext(self, p, "Best  " .. (data.best or 0), 0, -45, 1.1, C.ink)
+  else
+    otext(self, p, "FLIGHT MISSED", 0, 170, 1.9, C.danger)
+    otext(self, p, data.reason or "Out of time - try again!", 0, 115, 1.1, C.ink, 460)
+    otext(self, p, "Score  " .. (data.score or 0), 0, 55, 1.3, C.ink)
+  end
+  button(self, true, p, "TRY AGAIN", 0, -70, 340, 76, 1.3,
+    function() msg.post(GAME, "ui_retry", {}) end)
+  button(self, true, p, "LEVELS", 0, -160, 340, 72, 1.2,
+    function() msg.post(GAME, "ui_levels", {}) end, C.btn2)
+end
+
+local function show_howto(self)
+  clear_overlay(self)
+  local p = panel(self, 700, 520)
+  otext(self, p, "HOW TO PLAY", 0, 210, 1.8, C.ink)
+  otext(self, p,
+    "You are the night loader at a small Highland airstrip. The only " ..
+    "scale in the shed is BORROWED and goes back at dawn, so every " ..
+    "flight is a race against the departure clock.\n\n" ..
+    "Tap a bag to put it on the scale: the scale tips and reveals its " ..
+    "exact weight, but every weigh costs 3 seconds. Tap a weighed bag " ..
+    "to load it into the plane hold; the hold shows the running total. " ..
+    "Tap a loaded bag to unload it again.\n\n" ..
+    "Press LOAD when the hold exactly equals the target. A wrong load " ..
+    "costs 5 seconds. Sealed bags need two weighs. Later nights add a " ..
+    "second hold: fill BOTH holds to their own targets.\n\n" ..
+    "Keys: 1-0 pick a bag, W weigh it, L load or unload it, P pause, " ..
+    "M mute, Enter LOAD.",
+    0, -30, 1.05, C.ink, 620)
+  button(self, true, p, "GOT IT", 0, -210, 300, 64, 1.2,
+    function() clear_overlay(self) end)
+end
+
+-- ------------------------------------------------------------ game actions --
+
+stars_for = function(self)
+  local th = self.def.stars or { 0, 0, 0 }
+  if (th[3] or 0) > 0 and self.model.score >= th[3] then return 3 end
+  if (th[2] or 0) > 0 and self.model.score >= th[2] then return 2 end
+  return 1
+end
+
+end_level = function(self, won, reason)
+  if self.over then return end
+  self.over = true
+  self.end_pending = won and "win" or "lose"
+  self.end_reason = reason
+  self.end_timer = 1.1
+  if won then
+    confetti(self)
+    audio.play("sfx_mission")
+  end
+end
+
+local function set_selection(self, i)
+  local m = self.model
+  if not m then return end
+  if i < 1 or i > #m.bags then return end
+  self.selected = i
+  m.selected = i
+  for k, rec in ipairs(self.bag_nodes) do
+    gui.set_color(rec.frame,
+      k == i and vmath.vector4(1, 0.8, 0.25, 0.9) or
+      vmath.vector4(1, 0.8, 0.25, 0))
+  end
+end
+
+local function animate_weigh(self, i)
+  local rec = self.bag_nodes[i]
+  if not rec or not rec.node then return end
+  local hx, hy = rec.home_x, rec.home_y
+  -- Bag pops onto the scale platform and back; the beam tips with it.
+  gui.animate(rec.node, gui.PROP_POSITION, vmath.vector3(180, 260, 0),
+    gui.EASING_OUT, 0.22, 0, function()
+      gui.animate(rec.node, gui.PROP_POSITION, vmath.vector3(hx, hy, 0),
+        gui.EASING_INOUT, 0.22, 0.05)
+    end)
+  if self.scale_beam then
+    gui.animate(self.scale_beam, gui.PROP_ROTATION,
+      vmath.vector4(0, 0, 0.22, 1), gui.EASING_OUT, 0.18, 0, function()
+        gui.animate(self.scale_beam, gui.PROP_ROTATION,
+          vmath.vector4(0, 0, 0, 1), gui.EASING_INOUT, 0.3, 0.1)
+      end)
+  end
+end
+
+local function animate_load(self, i)
+  local rec = self.bag_nodes[i]
+  if not rec or not rec.node then return end
+  local panel = self.model.bags[i].loaded == 2 and self.hold_b_panel
+    or self.hold_a_panel
+  local target = panel and gui.get_position(panel) or vmath.vector3(900, 440, 0)
+  gui.animate(rec.node, gui.PROP_POSITION,
+    vmath.vector3(target.x, target.y, 0), gui.EASING_OUT, 0.25, 0, function()
+      gui.set_visible(rec.node, false)
+      gui.set_position(rec.node, vmath.vector3(rec.home_x, rec.home_y, 0))
+    end)
+end
+
+local function handle_event(self, ev)
+  local m = self.model
+  if not ev or not m then return end
+  if ev.type == "weighed" then
+    audio.play("sfx_weigh")
+    local b = m.bags[ev.bag]
+    local rec = self.bag_nodes[ev.bag]
+    if rec then
+      gui.set_text(rec.label, bag_label(b))
+      if b.loaded == 0 then gui.set_visible(rec.node, true) end
+    end
+    if self.scale_readout then
+      gui.set_text(self.scale_readout, ev.weight .. " kg")
+      gui.set_scale(self.scale_readout, vmath.vector3(0.6, 0.6, 1))
+      gui.animate(self.scale_readout, gui.PROP_SCALE,
+        vmath.vector3(1.2, 1.2, 1), gui.EASING_OUTBACK, 0.2)
+    end
+    animate_weigh(self, ev.bag)
+    if ev.revealed then
+      popup(self, 400, 330, ev.weight .. " kg", C.gold)
+    else
+      popup(self, 400, 330, "Sealed - weigh again!", C.orange)
+    end
+  elseif ev.type == "loaded" then
+    audio.play("sfx_load")
+    animate_load(self, ev.bag)
+    sync_hold_chips(self)
+    burst(self, 900, 440, C.green, 5)
+  elseif ev.type == "unloaded" then
+    audio.play("sfx_unload")
+    local rec = self.bag_nodes[ev.bag]
+    if rec then
+      gui.set_visible(rec.node, true)
+      gui.set_scale(rec.node, vmath.vector3(0.7, 0.7, 1))
+      gui.animate(rec.node, gui.PROP_SCALE, vmath.vector3(1, 1, 1),
+        gui.EASING_OUTBACK, 0.25)
+    end
+    sync_hold_chips(self)
+  elseif ev.type == "wrong" then
+    audio.play("sfx_wrong")
+    self.shake_t = 0.4
+    popup(self, 700, 330, "Not the target! -5s", C.danger)
+  elseif ev.type == "target_hit" then
+    audio.play("sfx_mission")
+    confetti(self)
+    popup(self, 700, 330, "TARGET HIT! +" .. (ev.bonus or 0), C.green)
+    -- Endless: deal the next target in place.
+    weigh.next_endless_target(m)
+    self.clock_pulsing = false
+    if self.hud_timer then
+      gui.cancel_animation(self.hud_timer, gui.PROP_SCALE)
+      gui.set_scale(self.hud_timer, vmath.vector3(1.3, 1.3, 1))
+    end
+    if self.scale_readout then gui.set_text(self.scale_readout, "--- kg") end
+    rebuild_bags(self)
+    sync_hold_chips(self) -- the next target starts with an empty hold
+  elseif ev.type == "win" then
+    end_level(self, true, nil)
+  elseif ev.type == "lose" then
+    end_level(self, false, ev.reason)
+  end
+  update_hud(self)
+end
+
+do_bag_action = function(self, i)
+  if self.screen ~= "play" or self.paused or self.over then return end
+  local m = self.model
+  if not m then return end
+  set_selection(self, i)
+  local b = m.bags[i]
+  if not b then return end
+  if b.loaded ~= 0 then
+    handle_event(self, weigh.toggle_load(m, i))
+  elseif b.weighed >= 1 and (not b.sealed or b.weighed >= 2) then
+    handle_event(self, weigh.toggle_load(m, i))
+  else
+    handle_event(self, weigh.weigh(m, i))
+  end
+end
+
+do_weigh_selected = function(self)
+  if self.screen ~= "play" or self.paused or self.over then return end
+  local i = self.selected or 0
+  if i < 1 then return end
+  local m = self.model
+  if not m or not m.bags[i] then return end
+  if m.bags[i].loaded ~= 0 then return end
+  handle_event(self, weigh.weigh(m, i))
+end
+
+do_load_selected = function(self)
+  if self.screen ~= "play" or self.paused or self.over then return end
+  local i = self.selected or 0
+  if i < 1 then return end
+  handle_event(self, weigh.toggle_load(self.model, i))
+end
+
+do_submit = function(self)
+  if self.screen ~= "play" or self.paused or self.over then return end
+  handle_event(self, weigh.submit(self.model))
+end
+
+-- Autoplay bot (hidden verification aid): weighs bags in order (twice
+-- for sealed bags), solves the exact subset, loads it, submits.
+do_autoplay = function(self)
+  local m = self.model
+  if not m or self.over or self.paused then return end
+  -- 1. Weigh anything still unrevealed.
+  for i, b in ipairs(m.bags) do
+    if b.loaded == 0 and (b.weighed == 0 or (b.sealed and b.weighed < 2)) then
+      handle_event(self, weigh.weigh(m, i))
+      return
+    end
+  end
+  -- 2. Solve for the REMAINING amount (target minus what is already
+  -- in the hold) and load one bag per tick. Solving for the full
+  -- target again after a partial load finds a different subset (or
+  -- none) and the bot loads past the target and submits wrong.
+  if m.def.holds == 2 then
+    -- Overshoot recovery: unload one bag from any overfull hold.
+    if m.total1 > m.target1 then
+      for i, b in ipairs(m.bags) do
+        if b.loaded == 1 then
+          handle_event(self, weigh.toggle_load(m, i))
+          return
+        end
+      end
+    end
+    if m.total2 > (m.target2 or 0) then
+      for i, b in ipairs(m.bags) do
+        if b.loaded == 2 then
+          handle_event(self, weigh.toggle_load(m, i))
+          return
+        end
+      end
+    end
+    local r1 = m.target1 - m.total1
+    local r2 = (m.target2 or 0) - m.total2
+    if r1 == 0 and r2 == 0 then
+      do_submit(self)
+      return
+    end
+    local sol = weigh.solve_two(m, r1, r2)
+    if sol then
+      for _, i in ipairs(sol.h1) do
+        if m.bags[i].loaded == 0 then
+          weigh.set_active_hold(m, 1)
+          handle_event(self, weigh.toggle_load(m, i))
+          return
+        end
+      end
+      for _, i in ipairs(sol.h2) do
+        if m.bags[i].loaded == 0 then
+          weigh.set_active_hold(m, 2)
+          handle_event(self, weigh.toggle_load(m, i))
+          return
+        end
+      end
+      do_submit(self)
+      return
+    end
+    -- No joint solution with the current hold: backtrack by unloading
+    -- one loaded bag and re-solving next tick. Submitting wrong here
+    -- would loop forever (run 2 L1: 12 wrong submits from a dirty
+    -- hold whose loaded subset left an unreachable remainder).
+    for i, b in ipairs(m.bags) do
+      if b.loaded ~= 0 then
+        handle_event(self, weigh.toggle_load(m, i))
+        return
+      end
+    end
+  else
+    if m.total1 > m.target1 then
+      for i, b in ipairs(m.bags) do
+        if b.loaded == 1 then
+          handle_event(self, weigh.toggle_load(m, i))
+          return
+        end
+      end
+    end
+    local remaining = m.target1 - m.total1
+    if remaining == 0 then
+      do_submit(self)
+      return
+    end
+    local sol = weigh.solve(m, remaining)
+    if sol then
+      for _, i in ipairs(sol) do
+        if m.bags[i].loaded == 0 then
+          handle_event(self, weigh.toggle_load(m, i))
+          return
+        end
+      end
+      do_submit(self)
+      return
+    end
+    -- No solution with the current hold: backtrack by unloading one
+    -- loaded bag and re-solving next tick (see two-hold note above).
+    for i, b in ipairs(m.bags) do
+      if b.loaded ~= 0 then
+        handle_event(self, weigh.toggle_load(m, i))
+        return
+      end
+    end
+  end
+  -- No solution found (should not happen: targets are dealt solvable):
+  -- submit anyway so the run does not stall.
+  do_submit(self)
+end
+
+-- ------------------------------------------------------------------ input --
+
+function on_input(self, action_id, action)
+  if action_id == hash("touch") then
+    if action.pressed then
+      -- While a panel is up, only overlay picks count (panel-flag gate
+      -- only - never gate on screen ~= "play", or the title buttons die).
+      local only_overlay = self.overlay_up
+      for _, p in ipairs(self.pick) do
+        if (not only_overlay or p.overlay) and
+            gui.pick_node(p.node, action.x, action.y) then
+          p.cb()
+          return
+        end
+      end
+    end
+  elseif action_id == hash("pause_key") then
+    if action.pressed then
+      if self.user_paused then
+        msg.post(GAME, "ui_resume", {})
+      elseif self.screen == "play" then
+        msg.post(GAME, "ui_pause", {})
+      end
+    end
+  elseif action_id == hash("weigh_key") then
+    if action.pressed then do_weigh_selected(self) end
+  elseif action_id == hash("load_key") then
+    if action.pressed then do_load_selected(self) end
+  elseif action_id == hash("submit_key") then
+    if action.pressed then do_submit(self) end
+  elseif action_id == hash("auto_key") then
+    if action.pressed then
+      self.autoplay = not self.autoplay
+      print("autoplay", self.autoplay)
+    end
+  elseif action_id == hash("unlock_key") then
+    if action.pressed and self.screen == "title" then
+      msg.post(GAME, "ui_unlock_all", {})
+    end
+  elseif action_id == hash("mute_key") then
+    if action.pressed then msg.post(GAME, "ui_mute", {}) end
+  else
+    -- Bag select keys 1-0.
+    for i = 1, 10 do
+      if action_id == hash("bag_" .. i) then
+        if action.pressed then set_selection(self, i) end
+        break
+      end
+    end
+  end
+end
+
+-- ----------------------------------------------------------------- update --
+
+local function report_state(self)
+  if html5 then
+    local m = self.model
+    local mission_txt = ""
+    if self.def and self.def.mission and self.def.mission.text then
+      mission_txt = string.gsub(self.def.mission.text, "|", " ")
+    end
+    pcall(html5.run, "document.title='BORROWEDSCALE|screen=" .. self.screen ..
+      "|level=" .. (self.level or 0) ..
+      "|endless=" .. (self.endless and 1 or 0) ..
+      "|score=" .. (m and m.score or 0) ..
+      "|time=" .. (m and math.floor(m.time_left or 0) or 0) ..
+      "|weighs=" .. (m and m.weighs or 0) ..
+      "|wrong=" .. (m and m.wrong or 0) ..
+      "|revealed=" .. (m and weigh.revealed_count(m) or 0) ..
+      "|loaded=" .. (m and weigh.loaded_count(m) or 0) ..
+      "|target1=" .. (m and m.target1 or 0) ..
+      "|hold1=" .. (m and m.total1 or 0) ..
+      "|target2=" .. (m and (m.target2 or 0) or 0) ..
+      "|hold2=" .. (m and m.total2 or 0) ..
+      "|paused=" .. (self.paused and 1 or 0) ..
+      "|muted=" .. (self.muted and 1 or 0) ..
+      "|auto=" .. (self.autoplay and 1 or 0) ..
+      "|mission=" .. mission_txt ..
+      "|streak=" .. (m and m.streak or 0) ..
+      "|bags=" .. (m and #m.bags or 0) ..
+      "|selected=" .. (self.selected or 0) ..
+      "|sealed=" .. (m and m.def.sealed or 0) .. "'")
+  end
+end
+
+function update(self, dt)
+  self.now = (self.now or 0) + dt
+  self.report_t = (self.report_t or 0) + dt
+  if self.report_t > 0.5 then
+    self.report_t = 0
+    report_state(self)
+  end
+  -- Mission banner: delete the node DIRECTLY on timer expiry, even when
+  -- paused (an ad can pause the game right after Play, and the old
+  -- clear_overlay path was gated on not-paused).
+  if self.banner_active and self.banner_timer then
+    self.banner_timer = self.banner_timer - dt
+    if self.banner_timer <= 0 then
+      self.banner_active = false
+      self.banner_timer = nil
+      if self.banner_node then
+        pcall(gui.delete_node, self.banner_node)
+        self.banner_node = nil
+      end
+    end
+  end
+  if self.paused then return end
+  -- particles
+  for i = #self.particles, 1, -1 do
+    local p = self.particles[i]
+    p.life = p.life - dt
+    if p.life <= 0 then
+      pcall(gui.delete_node, p.node)
+      table.remove(self.particles, i)
+    else
+      local pos = gui.get_position(p.node)
+      if p.confetti then
+        p.vy = p.vy - 60 * dt
+        pos.x = pos.x + p.vx * dt + math.sin(p.life * 9) * 30 * dt
+      else
+        p.vy = p.vy - 900 * dt
+        pos.x = pos.x + p.vx * dt
+      end
+      pos.y = pos.y + p.vy * dt
+      gui.set_position(p.node, pos)
+      local c = gui.get_color(p.node)
+      c.w = math.max(0, math.min(1, p.life / 0.5))
+      gui.set_color(p.node, c)
+    end
+  end
+  -- score popups
+  for i = #self.popups, 1, -1 do
+    local p = self.popups[i]
+    p.life = p.life - dt
+    if p.life <= 0 then
+      pcall(gui.delete_node, p.node)
+      table.remove(self.popups, i)
+    else
+      local pos = gui.get_position(p.node)
+      pos.y = pos.y + 42 * dt
+      gui.set_position(p.node, pos)
+      local c = gui.get_color(p.node)
+      c.w = math.max(0, p.life / 0.9)
+      gui.set_color(p.node, c)
+    end
+  end
+  if self.screen ~= "play" then return end
+  local m = self.model
+  if not m then return end
+  -- Deadline countdown; time-out loses the level.
+  if not self.over then
+    local ev = weigh.update(m, dt)
+    if ev then handle_event(self, ev) end
+  end
+  update_hud(self)
+  -- Win/lose delay, then hand over to the controller.
+  if self.end_pending then
+    self.end_timer = self.end_timer - dt
+    if self.end_timer <= 0 then
+      local pending = self.end_pending
+      local reason = self.end_reason
+      self.end_pending = nil
+      self.end_reason = nil
+      if pending == "win" then
+        msg.post(GAME, "ui_level_won",
+          { score = m.score, stars = stars_for(self),
+            weighs = m.weighs, wrong = m.wrong })
+      else
+        msg.post(GAME, "ui_level_lost",
+          { score = m.score, reason = reason,
+            weighs = m.weighs, wrong = m.wrong, streak = m.streak })
+      end
+    end
+  end
+  -- Autoplay bot (verification aid).
+  if self.autoplay and not self.over and self.screen == "play" then
+    self.ai_timer = (self.ai_timer or 0) - dt
+    if self.ai_timer <= 0 then
+      self.ai_timer = 0.4
+      do_autoplay(self)
+    end
+  end
+end
+
+-- --------------------------------------------------------------- messages --
+
+function on_message(self, message_id, message, sender)
+  if message_id == hash("show_title") then
+    self.muted = message.muted or false
+    self.endless_best = message.endless_best or 0
+    show_title(self, message)
+  elseif message_id == hash("show_levels") then
+    self.muted = message.muted or false
+    show_levels(self, message)
+  elseif message_id == hash("show_play") then
+    self.muted = message.muted or false
+    show_play(self, message)
+  elseif message_id == hash("show_win") then
+    show_win(self, message)
+  elseif message_id == hash("show_lose") then
+    show_lose(self, message)
+  elseif message_id == hash("show_howto") then
+    show_howto(self)
+  elseif message_id == hash("show_pause") then
+    self.user_paused = true
+    self.banner_active = false
+    show_pause(self)
+  elseif message_id == hash("hide_pause") then
+    self.user_paused = false
+    self.paused = false
+    clear_overlay(self)
+  elseif message_id == hash("ad_pause") then
+    self.paused = true
+  elseif message_id == hash("ad_resume") then
+    self.paused = self.user_paused or false
+  elseif message_id == hash("set_mute") then
+    self.muted = message.muted
+    if self.mute_label then
+      gui.set_text(self.mute_label,
+        self.muted and "SOUND OFF" or "SOUND ON")
+    end
+  end
+end
+
+-- -------------------------------------------------------------------- init --
+
+function init(self)
+  msg.post(".", "acquire_input_focus")
+  self.nodes = {}
+  self.onodes = {}
+  self.pick = {}
+  self.bag_nodes = {}
+  self.hold_chips = {}
+  self.particles = {}
+  self.popups = {}
+  self.screen = "title"
+  self.phase = "title"
+  self.muted = false
+  self.autoplay = false
+  self.paused = false
+  self.user_paused = false
+  self.over = false
+  self.report_t = 0
+  self.ai_timer = 0.5
+  self.now = 0
+  self.shake_t = 0
+  self.banner_active = false
+  self.banner_timer = nil
+  self.banner_node = nil
+  self.scale_beam = nil
+  self.scale_readout = nil
+  self.clock_pulsing = false
+  self.selected = 0
+  self.overlay_up = false
+end

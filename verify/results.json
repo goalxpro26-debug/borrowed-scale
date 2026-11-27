@@ -1,0 +1,217 @@
+[
+  {
+    "name": "page loads, title state reported",
+    "ok": true,
+    "detail": "{\"screen\":\"title\",\"level\":\"0\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"0\",\"weighs\":\"0\",\"wrong\":\"0\",\"revealed\":\"0\",\"loaded\":\"0\",\"target1\":\"0\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"\",\"streak\":\"0\",\"bags\":\"0\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "canvas non-blank (title screenshot, distinct colors)",
+    "ok": true,
+    "detail": "distinct=501"
+  },
+  {
+    "name": "GD SDK present (window.gdsdk object)",
+    "ok": true,
+    "detail": "{\"gdsdk\":\"object\",\"gdOptions\":\"object\",\"gameId\":\"PLACEHOLDER\",\"gdDefold\":\"object\",\"gdDefoldOnEvent\":\"function\"}"
+  },
+  {
+    "name": "GD_OPTIONS gameId is PLACEHOLDER",
+    "ok": true,
+    "detail": "gameId=PLACEHOLDER"
+  },
+  {
+    "name": "GD_DEFOLD.onEvent present",
+    "ok": true,
+    "detail": "{\"gdsdk\":\"object\",\"gdOptions\":\"object\",\"gameId\":\"PLACEHOLDER\",\"gdDefold\":\"object\",\"gdDefoldOnEvent\":\"function\"}"
+  },
+  {
+    "name": "SDK_READY in console logs",
+    "ok": true,
+    "detail": "logs=log: noMinijuegosSDK false | log: %c %c %c GameDistribution.com HTML5 SDK | Version: 1.43.63 %c %c %c background: #9854d8 background: #6c2ca7 color: #fff; background: #450f78; background: #6c2ca7 background: #9854d8 background: #ffffff | log: %c [developer-event] background: white; color:green; border-radius:3px;padding:6px;font-weight:bold {name: SDK_READY, data: Object, source: core}"
+  },
+  {
+    "name": "PLAY starts level 1",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"90\",\"weighs\":\"0\",\"wrong\":\"0\",\"revealed\":\"0\",\"loaded\":\"0\",\"target1\":\"18\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"Hit the target weight\",\"streak\":\"0\",\"bags\":\"5\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "level 1 deals 5 bags, target set",
+    "ok": true,
+    "detail": "bags=5 target1=18"
+  },
+  {
+    "name": "level 1 mission mentions target",
+    "ok": true,
+    "detail": "mission=Hit the target weight"
+  },
+  {
+    "name": "number key selects bag 1",
+    "ok": true,
+    "detail": "selected=1"
+  },
+  {
+    "name": "weigh reveals a weight (W)",
+    "ok": true,
+    "detail": "revealed=1 weighs=1"
+  },
+  {
+    "name": "mouse click weighs a bag",
+    "ok": true,
+    "detail": "revealed=2 weighs=2"
+  },
+  {
+    "name": "load puts a weighed bag in the hold (L)",
+    "ok": true,
+    "detail": "loaded=1 hold1=9 target1=18"
+  },
+  {
+    "name": "load again unloads the bag",
+    "ok": true,
+    "detail": "loaded=0 hold1=0"
+  },
+  {
+    "name": "hold overshoots the target before wrong submit",
+    "ok": true,
+    "detail": "hold1=22 target1=18 loaded=4"
+  },
+  {
+    "name": "wrong LOAD submit rejected (wrong count rises)",
+    "ok": true,
+    "detail": "wrong 0 -> 1 screen=play"
+  },
+  {
+    "name": "MENU returns to title after wrong submit",
+    "ok": true,
+    "detail": "{\"screen\":\"title\",\"level\":\"1\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"6\",\"weighs\":\"4\",\"wrong\":\"1\",\"revealed\":\"4\",\"loaded\":\"4\",\"target1\":\"18\",\"hold1\":\"22\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"Hit the target weight\",\"streak\":\"0\",\"bags\":\"5\",\"selected\":\"5\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "fresh level 1 for the bot (clean hold)",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"89\",\"weighs\":\"0\",\"wrong\":\"0\",\"revealed\":\"0\",\"loaded\":\"0\",\"target1\":\"18\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"Hit the target weight\",\"streak\":\"0\",\"bags\":\"5\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "pause key pauses",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"89\",\"weighs\":\"0\",\"wrong\":\"0\",\"revealed\":\"0\",\"loaded\":\"0\",\"target1\":\"18\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"1\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"Hit the target weight\",\"streak\":\"0\",\"bags\":\"5\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "pause key resumes",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"89\",\"weighs\":\"0\",\"wrong\":\"0\",\"revealed\":\"0\",\"loaded\":\"0\",\"target1\":\"18\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"Hit the target weight\",\"streak\":\"0\",\"bags\":\"5\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "autoplay turns on",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"88\",\"weighs\":\"0\",\"wrong\":\"0\",\"revealed\":\"0\",\"loaded\":\"0\",\"target1\":\"18\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit the target weight\",\"streak\":\"0\",\"bags\":\"5\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "level 1 won by autoplay",
+    "ok": true,
+    "detail": "score=1125 weighs=5 wrong=0"
+  },
+  {
+    "name": "score increased during play",
+    "ok": true,
+    "detail": "score=1125"
+  },
+  {
+    "name": "NEXT LEVEL starts level 2",
+    "ok": true,
+    "detail": "level=2"
+  },
+  {
+    "name": "MENU returns to title (from level 2)",
+    "ok": true,
+    "detail": "{\"screen\":\"title\",\"level\":\"2\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"96\",\"weighs\":\"1\",\"wrong\":\"0\",\"revealed\":\"1\",\"loaded\":\"0\",\"target1\":\"24\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit the target weight\",\"streak\":\"0\",\"bags\":\"6\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "U unlock: level 5 loads and plays",
+    "ok": true,
+    "detail": "level=5 bags=7 target1=38"
+  },
+  {
+    "name": "level 5 won by autoplay",
+    "ok": true,
+    "detail": "score=1235 weighs=7"
+  },
+  {
+    "name": "autoplay off before level 8 test",
+    "ok": true,
+    "detail": "{\"screen\":\"title\",\"level\":\"5\",\"endless\":\"0\",\"score\":\"1235\",\"time\":\"84\",\"weighs\":\"7\",\"wrong\":\"0\",\"revealed\":\"7\",\"loaded\":\"3\",\"target1\":\"38\",\"hold1\":\"38\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"Hit the target weight\",\"streak\":\"1\",\"bags\":\"7\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "U unlock: level 8 (sealed bags) loads and plays",
+    "ok": true,
+    "detail": "level=8 sealed=3 bags=8"
+  },
+  {
+    "name": "sealed bag needs two weighs to reveal",
+    "ok": true,
+    "detail": "a sealed bag was found and revealed on its second weigh"
+  },
+  {
+    "name": "autoplay on before level 12",
+    "ok": true,
+    "detail": "{\"screen\":\"title\",\"level\":\"8\",\"endless\":\"0\",\"score\":\"0\",\"time\":\"109\",\"weighs\":\"2\",\"wrong\":\"0\",\"revealed\":\"1\",\"loaded\":\"0\",\"target1\":\"56\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit the target with no wrong load\",\"streak\":\"0\",\"bags\":\"8\",\"selected\":\"2\",\"sealed\":\"3\"}"
+  },
+  {
+    "name": "U unlock: level 12 (two holds) loads and plays",
+    "ok": true,
+    "detail": "level=12 target1=58 target2=53 bags=10"
+  },
+  {
+    "name": "level 12 (two holds) won by autoplay",
+    "ok": true,
+    "detail": "score=1625 weighs=13 hold1=58 hold2=53"
+  },
+  {
+    "name": "win panel LEVELS opens level select",
+    "ok": true,
+    "detail": "{\"screen\":\"levels\",\"level\":\"12\",\"endless\":\"0\",\"score\":\"1625\",\"time\":\"132\",\"weighs\":\"13\",\"wrong\":\"0\",\"revealed\":\"10\",\"loaded\":\"7\",\"target1\":\"58\",\"hold1\":\"58\",\"target2\":\"53\",\"hold2\":\"53\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit both targets with 30s to spare\",\"streak\":\"1\",\"bags\":\"10\",\"selected\":\"0\",\"sealed\":\"3\"}"
+  },
+  {
+    "name": "level select BACK returns to title",
+    "ok": true,
+    "detail": "{\"screen\":\"title\",\"level\":\"12\",\"endless\":\"0\",\"score\":\"1625\",\"time\":\"132\",\"weighs\":\"13\",\"wrong\":\"0\",\"revealed\":\"10\",\"loaded\":\"7\",\"target1\":\"58\",\"hold1\":\"58\",\"target2\":\"53\",\"hold2\":\"53\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit both targets with 30s to spare\",\"streak\":\"1\",\"bags\":\"10\",\"selected\":\"0\",\"sealed\":\"3\"}"
+  },
+  {
+    "name": "endless mode starts",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"1\",\"score\":\"0\",\"time\":\"74\",\"weighs\":\"0\",\"wrong\":\"0\",\"revealed\":\"0\",\"loaded\":\"0\",\"target1\":\"20\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit target after target - 3 wrong loads end the shift\",\"streak\":\"0\",\"bags\":\"6\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "pause in endless works",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"1\",\"score\":\"0\",\"time\":\"71\",\"weighs\":\"1\",\"wrong\":\"0\",\"revealed\":\"1\",\"loaded\":\"0\",\"target1\":\"20\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"1\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit target after target - 3 wrong loads end the shift\",\"streak\":\"0\",\"bags\":\"6\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "resume in endless works",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"1\",\"score\":\"0\",\"time\":\"67\",\"weighs\":\"2\",\"wrong\":\"0\",\"revealed\":\"2\",\"loaded\":\"0\",\"target1\":\"20\",\"hold1\":\"0\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"1\",\"mission\":\"Hit target after target - 3 wrong loads end the shift\",\"streak\":\"0\",\"bags\":\"6\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "endless scores (target hit)",
+    "ok": true,
+    "detail": "score=930 streak=1"
+  },
+  {
+    "name": "autoplay turns off",
+    "ok": true,
+    "detail": "{\"screen\":\"play\",\"level\":\"1\",\"endless\":\"1\",\"score\":\"1760\",\"time\":\"52\",\"weighs\":\"18\",\"wrong\":\"0\",\"revealed\":\"6\",\"loaded\":\"3\",\"target1\":\"24\",\"hold1\":\"24\",\"target2\":\"0\",\"hold2\":\"0\",\"paused\":\"0\",\"muted\":\"0\",\"auto\":\"0\",\"mission\":\"Hit target after target - 3 wrong loads end the shift\",\"streak\":\"2\",\"bags\":\"6\",\"selected\":\"0\",\"sealed\":\"0\"}"
+  },
+  {
+    "name": "endless ends after 3 wrong loads",
+    "ok": true,
+    "detail": "screen=lose wrong=3 streak=2 wrongs counted=3"
+  },
+  {
+    "name": "mute toggle flips muted state",
+    "ok": true,
+    "detail": "muted 0 -> 1"
+  },
+  {
+    "name": "no page/console errors (excluding GD SDK network noise)",
+    "ok": true,
+    "detail": ""
+  }
+]

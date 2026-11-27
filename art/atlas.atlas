@@ -1,0 +1,33 @@
+images {
+  image: "/art/background.png"
+}
+images {
+  image: "/art/scale_base.png"
+}
+images {
+  image: "/art/scale_beam.png"
+}
+images {
+  image: "/art/bag_duffel.png"
+}
+images {
+  image: "/art/bag_case.png"
+}
+images {
+  image: "/art/bag_crate.png"
+}
+images {
+  image: "/art/plane.png"
+}
+images {
+  image: "/art/clock.png"
+}
+images {
+  image: "/art/star.png"
+}
+images {
+  image: "/art/lock.png"
+}
+images {
+  image: "/art/particle.png"
+}
