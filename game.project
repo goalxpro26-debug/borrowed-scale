@@ -27,8 +27,4 @@ scale_mode = stretch
 show_fullscreen_button = 0
 show_made_with_defold = 0
 
-[library]
-include_dirs = gamedistribution
 
-[gamedistribution]
-game_id = PLACEHOLDER

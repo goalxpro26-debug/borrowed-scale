@@ -1,11 +1,11 @@
--- Borrowed Scale: controller. Owns save data, level flow, GD ads, music.
+-- Borrowed Scale: controller. Owns save data, level flow, GamePix SDK, music.
 -- The view (gui#gui) owns the airstrip, the scale, the bags, input and
 -- animations. The weigh model lives in main/weigh.lua (pure logic).
--- All gdsdk calls go through main/gd_ads.lua (pcall-guarded) so the game
+-- All GamePix calls go through main/gpx.lua (pcall-guarded) so the game
 -- runs fine with no SDK / no network.
 local audio = require("main.audio")
 local levels = require("main.levels")
-local gd_ads = require("main.gd_ads")
+local gpx = require("main.gpx")
 
 local GUI = "gui#gui"
 local SAVE_FILE = "borrowed_scale"
@@ -52,6 +52,9 @@ local function show_title(self)
     endless_best = self.save.endless_best,
     muted = self.save.muted,
   })
+  -- The title screen is up: the game can be shown (GamePix manual
+  -- lifecycle). gpx.loaded() is once-only, so re-showing the title is safe.
+  gpx.loaded()
 end
 
 local function show_levels(self)
@@ -72,6 +75,8 @@ local function start_level(self, n, endless)
   local def = endless and levels.ENDLESS or levels.get(n)
   stop_music()
   audio.play("bgm_game")
+  -- First level start is real gameplay start (GamePix manual lifecycle).
+  gpx.game_start()
   msg.post(GUI, "show_play", {
     level = n,
     endless = endless or false,
@@ -88,22 +93,26 @@ function init(self)
   self.user_paused = false
   audio.register(SOUNDS)
   audio.set_muted(self.muted)
-  gd_ads.init(
-    function() -- SDK_GAME_PAUSE: mute + pause + block input
-      if not self.ad_paused then
-        self.ad_paused = true
-        audio.set_muted(true)
-        msg.post(GUI, "ad_pause", {})
-      end
-    end,
-    function() -- SDK_GAME_START / resume / ad error: resume
-      if self.ad_paused then
-        self.ad_paused = false
-        audio.set_muted(self.muted)
-        msg.post(GUI, "ad_resume", {})
-      end
-    end)
   show_title(self)
+end
+
+function update(self, dt)
+  -- GamePix ad pause: the Player fires the SDK pause handler before an ad
+  -- and the resume handler after it (or immediately if no ad could be
+  -- shown / the ad errored). The injected glue sets window.__gpx_paused
+  -- and window.__gpx_hidden; poll once per frame and apply transitions.
+  -- The flags are the source of truth, so a missed event can never leave
+  -- the game stuck paused or muted.
+  local want = gpx.poll_paused()
+  if want and not self.ad_paused then
+    self.ad_paused = true
+    audio.set_muted(true)
+    msg.post(GUI, "ad_pause", {})
+  elseif not want and self.ad_paused then
+    self.ad_paused = false
+    audio.set_muted(self.muted)
+    msg.post(GUI, "ad_resume", {})
+  end
 end
 
 function on_message(self, message_id, message, sender)
@@ -112,7 +121,7 @@ function on_message(self, message_id, message, sender)
     if not self.save.played_once then
       self.save.played_once = true
       persist(self)
-      gd_ads.show_preroll()
+      gpx.show_interstitial()
     end
     start_level(self, math.min(self.save.unlocked, #levels.LEVELS), false)
   elseif message_id == hash("ui_levels") then
@@ -146,6 +155,7 @@ function on_message(self, message_id, message, sender)
     self.screen = "win"
     stop_music()
     audio.play("sfx_win")
+    gpx.happy_moment("level_complete")
     msg.post(GUI, "show_win", {
       level = n, endless = self.endless, score = message.score or 0,
       stars = stars, has_next = (not self.endless) and n < #levels.LEVELS,
@@ -161,6 +171,7 @@ function on_message(self, message_id, message, sender)
     self.screen = "lose"
     stop_music()
     audio.play("sfx_lose")
+    gpx.sad_moment(self.endless and "game_over" or "level_failed")
     msg.post(GUI, "show_lose", {
       level = self.level, endless = self.endless,
       score = message.score or 0,
@@ -171,7 +182,7 @@ function on_message(self, message_id, message, sender)
     })
   elseif message_id == hash("ui_next") then
     -- Interstitial on level complete: shown when the player taps Next.
-    gd_ads.show_interstitial()
+    gpx.show_interstitial()
     start_level(self, self.level + 1, false)
   elseif message_id == hash("ui_retry") then
     start_level(self, self.level, self.endless)
